@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>兒子題庫練習</title>
+<title>題庫練習</title>
 
 <!-- Firebase -->
 <script type="module">
@@ -678,8 +678,8 @@ html, body {
 <div id="screen-home" class="screen active">
   <div class="home-header">
     <div class="home-logo">📚</div>
-    <div class="home-title">兒子題庫練習</div>
-    <div class="home-subtitle">彥碩 ＆ 彥綸 的專屬學習空間</div>
+    <div class="home-title">題庫練習</div>
+    <div class="home-subtitle">寫錯別難過，這代表我又多學會了一些！搞懂它，你又進步啦！</div>
   </div>
   <div class="home-menu">
     <div class="menu-card" onclick="goTo('screen-name-quiz')">
@@ -718,9 +718,8 @@ html, body {
   <div class="name-screen">
     <h2>你是誰？</h2>
     <p>請點選你的名字</p>
-    <div class="name-options">
-      <button class="name-btn" onclick="pickNameForQuiz('彥碩')">彥碩</button>
-      <button class="name-btn" onclick="pickNameForQuiz('彥綸')">彥綸</button>
+    <div class="name-options" id="quiz-name-options">
+      <div style="color:var(--text3);font-size:14px;grid-column:1/-1">載入中…</div>
     </div>
   </div>
 </div>
@@ -840,9 +839,8 @@ html, body {
   <div class="name-screen">
     <h2>查看誰的紀錄？</h2>
     <p>請點選名字</p>
-    <div class="name-options">
-      <button class="name-btn" onclick="pickNameForHistory('彥碩')">彥碩</button>
-      <button class="name-btn" onclick="pickNameForHistory('彥綸')">彥綸</button>
+    <div class="name-options" id="history-name-options">
+      <div style="color:var(--text3);font-size:14px;grid-column:1/-1">載入中…</div>
     </div>
   </div>
 </div>
@@ -903,7 +901,6 @@ let quizCurrentIdx = 0;
 let quizBankId = '';
 let quizBankName = '';
 let quizSessionId = '';
-let quizIsReview = false;
 let reviewQuestions = [];
 let reviewAnswers = {};
 let reviewCurrentIdx = 0;
@@ -917,7 +914,6 @@ document.addEventListener('firebaseReady', async () => {
   document.getElementById('loading').style.display = 'none';
 });
 
-// Fallback if firebase takes too long
 setTimeout(() => {
   if (!window._firebaseReady) {
     document.getElementById('loading').style.display = 'none';
@@ -930,6 +926,16 @@ function goTo(screenId) {
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
   document.getElementById(screenId).classList.add('active');
   window.scrollTo(0, 0);
+  // Refresh hooks
+  if (screenId === 'screen-bank-manage') {
+    loadBanks().then(() => renderManageBankList());
+  }
+  if (screenId === 'screen-name-quiz') {
+    renderNamePicker('quiz-name-options', pickNameForQuiz);
+  }
+  if (screenId === 'screen-name-history') {
+    renderNamePicker('history-name-options', pickNameForHistory);
+  }
 }
 
 // ─── TOAST ───
@@ -943,11 +949,9 @@ function showToast(msg, duration = 2200) {
 }
 
 // ─── MODAL ───
-let modalCallback = null;
 function showModal(title, msg, cb) {
   document.getElementById('modal-title').textContent = title;
   document.getElementById('modal-msg').textContent = msg;
-  modalCallback = cb;
   document.getElementById('modal').classList.add('show');
   document.getElementById('modal-ok').onclick = () => { closeModal(); cb && cb(); };
 }
@@ -972,8 +976,39 @@ async function loadSessions(user) {
     const snap = await fbM.getDocs(fbM.collection(db, 'sessions'));
     const sessions = [];
     snap.forEach(d => sessions.push({ id: d.id, ...d.data() }));
-    return sessions.filter(s => s.user === user);
+    return user ? sessions.filter(s => s.user === user) : sessions;
   } catch(e) { console.error(e); return []; }
+}
+
+// ─── 動態姓名選項（從題庫名稱擷取） ───
+function extractNameFromBankName(bankName) {
+  // 取 「-」 前的部分為名字，無法辨識則顯示「不具名」
+  if (!bankName) return '不具名';
+  const idx = bankName.indexOf('-');
+  if (idx <= 0) return '不具名';
+  const name = bankName.substring(0, idx).trim();
+  return name || '不具名';
+}
+
+function getNamesFromBanks(banks) {
+  const names = new Set();
+  banks.forEach(b => names.add(extractNameFromBankName(b.name)));
+  return Array.from(names);
+}
+
+function renderNamePicker(containerId, callback) {
+  const el = document.getElementById(containerId);
+  if (!el) return;
+  const names = getNamesFromBanks(allBanks);
+  if (!names.length) {
+    el.innerHTML = `<div style="color:var(--text3);font-size:14px;grid-column:1/-1;text-align:center">尚無題庫，請先到「題庫維護」新增。</div>`;
+    return;
+  }
+  // 調整 grid 欄數
+  el.style.gridTemplateColumns = names.length === 1 ? '1fr' : '1fr 1fr';
+  el.innerHTML = names.map(name =>
+    `<button class="name-btn" onclick="${callback.name}('${name}')">${name}</button>`
+  ).join('');
 }
 
 // ─── EXCEL PARSE ───
@@ -984,7 +1019,6 @@ function parseExcel(file, callback) {
       const wb = XLSX.read(e.target.result, { type: 'binary' });
       const ws = wb.Sheets[wb.SheetNames[0]];
       const rows = XLSX.utils.sheet_to_json(ws, { header: 1 });
-      // Skip header row (row 0)
       const questions = [];
       for (let i = 1; i < rows.length; i++) {
         const row = rows[i];
@@ -1031,12 +1065,6 @@ function previewExcelUpdate(e) {
 }
 
 // ─── BANK MANAGE ───
-async function goToBankManage() {
-  await loadBanks();
-  renderManageBankList();
-  goTo('screen-bank-manage');
-}
-
 function renderManageBankList() {
   const el = document.getElementById('manage-bank-list');
   if (!allBanks.length) {
@@ -1095,27 +1123,32 @@ async function updateBank() {
     pendingUpdateData = null;
     await loadBanks();
     goTo('screen-bank-manage');
-    renderManageBankList();
   } catch(e) { showToast('❌ 更新失敗：' + e.message); }
 }
 
-function deleteCurrentBank() {
+async function deleteCurrentBank() {
   const bank = allBanks.find(b => b.id === editingBankId);
-  showModal('刪除題庫', `確定要刪除「${bank?.name || ''}」嗎？此動作無法復原。`, async () => {
-    try {
-      await fbM.deleteDoc(fbM.doc(db, 'banks', editingBankId));
-      showToast('已刪除題庫');
-      await loadBanks();
-      goTo('screen-bank-manage');
-      renderManageBankList();
-    } catch(e) { showToast('❌ 刪除失敗：' + e.message); }
-  });
+  showModal(
+    '刪除題庫',
+    `確定要刪除「${bank?.name || ''}」嗎？此題庫的所有作答紀錄也會一併刪除，無法復原。`,
+    async () => {
+      try {
+        // 刪除所有相關 sessions
+        const allSessions = await loadSessions(null);
+        const related = allSessions.filter(s => s.bankId === editingBankId);
+        await Promise.all(related.map(s => fbM.deleteDoc(fbM.doc(db, 'sessions', s.id))));
+        // 刪除題庫本身
+        await fbM.deleteDoc(fbM.doc(db, 'banks', editingBankId));
+        showToast(`已刪除題庫及 ${related.length} 筆作答紀錄`);
+        await loadBanks();
+        goTo('screen-bank-manage');
+      } catch(e) { showToast('❌ 刪除失敗：' + e.message); }
+    }
+  );
 }
 
-// When entering manage screen
-document.getElementById('screen-bank-manage').addEventListener('transitionend', () => {});
-// Patch menu card click
-document.querySelector('.menu-card:nth-child(2)').onclick = goToBankManage;
+// 首頁「題庫維護」按鈕
+document.querySelector('.menu-card:nth-child(2)').onclick = () => goTo('screen-bank-manage');
 
 // ─── QUIZ FLOW ───
 function pickNameForQuiz(name) {
@@ -1129,12 +1162,15 @@ async function renderBankPickList() {
   await loadBanks();
   const sessions = await loadSessions(currentUser);
   const el = document.getElementById('bank-pick-list');
-  if (!allBanks.length) {
-    el.innerHTML = `<div class="empty-state"><div class="icon">📭</div><p>尚無題庫，請先到「題庫維護」新增。</p></div>`;
+
+  // 篩選出以 currentUser 開頭的題庫（「-」之前）
+  const filtered = allBanks.filter(b => extractNameFromBankName(b.name) === currentUser);
+
+  if (!filtered.length) {
+    el.innerHTML = `<div class="empty-state"><div class="icon">📭</div><p>沒有屬於「${currentUser}」的題庫，<br>請確認題庫名稱是否以「${currentUser}-」開頭。</p></div>`;
     return;
   }
-  el.innerHTML = allBanks.map(bank => {
-    // Check if user has sessions for this bank
+  el.innerHTML = filtered.map(bank => {
     const bankSessions = sessions.filter(s => s.bankId === bank.id);
     const hasDone = bankSessions.length > 0;
     return `
@@ -1159,7 +1195,6 @@ function startQuiz(bankId) {
   quizAnswers = {};
   quizCurrentIdx = 0;
   quizSessionId = 'sess_' + Date.now();
-  quizIsReview = false;
   renderQuizQuestion();
   goTo('screen-quiz');
 }
@@ -1175,7 +1210,6 @@ function renderQuizQuestion() {
   document.getElementById('q-number').textContent = `題目 ${idx + 1}`;
   document.getElementById('q-text').textContent = q.text;
 
-  // Nav dots
   const nav = document.getElementById('quiz-nav');
   nav.innerHTML = quizQuestions.map((_, i) => {
     let cls = 'nav-dot';
@@ -1184,7 +1218,6 @@ function renderQuizQuestion() {
     return `<button class="${cls}" onclick="jumpToQuizQ(${i})">${i + 1}</button>`;
   }).join('');
 
-  // Options
   const optEl = document.getElementById('q-options');
   if (q.type === 'tf') {
     const sel = quizAnswers[idx];
@@ -1205,7 +1238,6 @@ function renderQuizQuestion() {
     </div>`;
   }
 
-  // Footer buttons
   const isLast = idx === total - 1;
   const allAnswered = quizQuestions.every((_, i) => quizAnswers[i] !== undefined);
   const btnNext = document.getElementById('btn-next');
@@ -1222,38 +1254,19 @@ function renderQuizQuestion() {
   document.getElementById('btn-prev').style.display = idx === 0 ? 'none' : 'block';
 }
 
-function selectQuizAnswer(ans) {
-  quizAnswers[quizCurrentIdx] = ans;
-  renderQuizQuestion();
-}
-
-function jumpToQuizQ(i) {
-  quizCurrentIdx = i;
-  renderQuizQuestion();
-}
-
-function quizPrev() {
-  if (quizCurrentIdx > 0) { quizCurrentIdx--; renderQuizQuestion(); }
-}
+function selectQuizAnswer(ans) { quizAnswers[quizCurrentIdx] = ans; renderQuizQuestion(); }
+function jumpToQuizQ(i) { quizCurrentIdx = i; renderQuizQuestion(); }
+function quizPrev() { if (quizCurrentIdx > 0) { quizCurrentIdx--; renderQuizQuestion(); } }
 
 function quizNext() {
   const total = quizQuestions.length;
   const allAnswered = quizQuestions.every((_, i) => quizAnswers[i] !== undefined);
-  if (quizCurrentIdx === total - 1 && allAnswered) {
-    submitQuiz();
-    return;
-  }
-  if (quizCurrentIdx < total - 1) {
-    quizCurrentIdx++;
-    renderQuizQuestion();
-  } else {
-    const unanswered = quizQuestions.map((_, i) => i).filter(i => quizAnswers[i] === undefined);
-    showToast(`還有 ${unanswered.length} 題未作答`);
-  }
+  if (quizCurrentIdx === total - 1 && allAnswered) { submitQuiz(); return; }
+  if (quizCurrentIdx < total - 1) { quizCurrentIdx++; renderQuizQuestion(); }
+  else showToast(`還有未作答的題目`);
 }
 
 async function submitQuiz() {
-  // Grade
   let correct = 0;
   const results = quizQuestions.map((q, i) => {
     const userAns = quizAnswers[i] || '';
@@ -1261,8 +1274,6 @@ async function submitQuiz() {
     if (isCorrect) correct++;
     return { ...q, userAnswer: userAns, correct: isCorrect };
   });
-
-  // Save to Firebase
   if (db) {
     try {
       await fbM.setDoc(fbM.doc(db, 'sessions', quizSessionId), {
@@ -1276,7 +1287,6 @@ async function submitQuiz() {
       });
     } catch(e) { console.error('Save session error:', e); }
   }
-
   showResult(results, correct, quizBankName);
 }
 
@@ -1287,9 +1297,7 @@ function showResult(results, correct, bankName) {
   document.getElementById('result-score-label').textContent = `${bankName} 的批改結果`;
   document.getElementById('stat-correct').textContent = correct;
   document.getElementById('stat-wrong').textContent = total - correct;
-
-  const list = document.getElementById('result-list');
-  list.innerHTML = results.map((r, i) => `
+  document.getElementById('result-list').innerHTML = results.map((r, i) => `
     <div class="result-item ${r.correct ? 'correct' : 'wrong'}">
       <div class="result-q">
         <span class="result-icon">${r.correct ? '✅' : '❌'}</span>
@@ -1302,7 +1310,6 @@ function showResult(results, correct, bankName) {
       </div>
     </div>
   `).join('');
-
   goTo('screen-result');
 }
 
@@ -1310,6 +1317,9 @@ function showResult(results, correct, bankName) {
 function pickNameForHistory(name) {
   historyUser = name;
   document.getElementById('history-title').textContent = `${name} 的作答紀錄`;
+  historyFilter = 'all';
+  document.getElementById('filter-all').className = 'filter-btn active';
+  document.getElementById('filter-wrong').className = 'filter-btn';
   loadHistoryList();
   goTo('screen-history');
 }
@@ -1325,9 +1335,16 @@ async function loadHistoryList() {
   const sessions = await loadSessions(historyUser);
   sessions.sort((a, b) => b.createdAt - a.createdAt);
 
-  // Group by bankId, keep latest session per bank
+  // 篩選出屬於該用戶名字的題庫
+  await loadBanks();
+  const userBankIds = new Set(
+    allBanks.filter(b => extractNameFromBankName(b.name) === historyUser).map(b => b.id)
+  );
+
+  // Group by bankId，只取最新一筆
   const byBank = {};
   for (const s of sessions) {
+    if (!userBankIds.has(s.bankId)) continue; // 只顯示屬於此用戶的題庫
     if (!byBank[s.bankId]) byBank[s.bankId] = [];
     byBank[s.bankId].push(s);
   }
@@ -1340,7 +1357,6 @@ async function loadHistoryList() {
     return;
   }
 
-  // For "wrong only" filter: only show banks with wrong answers
   let filtered = entries;
   if (historyFilter === 'wrong') {
     filtered = entries.filter(sessList => {
@@ -1380,22 +1396,15 @@ async function openHistorySession(sessionId, filterMode) {
     const snap = await fbM.getDoc(fbM.doc(db, 'sessions', sessionId));
     if (!snap.exists()) { showToast('找不到此紀錄'); return; }
     const session = { id: snap.id, ...snap.data() };
-    
     let questions = session.results || [];
-    if (filterMode === 'wrong') {
-      questions = questions.filter(r => !r.correct);
-    }
-
+    if (filterMode === 'wrong') questions = questions.filter(r => !r.correct);
     if (!questions.length) { showToast('沒有符合條件的題目'); return; }
-
-    // Start review quiz without showing previous answers
     reviewQuestions = questions.map(q => ({ ...q, userAnswer: undefined, correct: undefined }));
     reviewAnswers = {};
     reviewCurrentIdx = 0;
     reviewSessionId = session.id;
     quizBankName = session.bankName;
     quizBankId = session.bankId;
-
     renderReviewQuestion();
     goTo('screen-review');
   } catch(e) { showToast('載入失敗：' + e.message); }
@@ -1455,34 +1464,16 @@ function renderReviewQuestion() {
   document.getElementById('btn-rv-prev').style.display = idx === 0 ? 'none' : 'block';
 }
 
-function selectReviewAnswer(ans) {
-  reviewAnswers[reviewCurrentIdx] = ans;
-  renderReviewQuestion();
-}
-
-function jumpToReviewQ(i) {
-  reviewCurrentIdx = i;
-  renderReviewQuestion();
-}
-
-function reviewPrev() {
-  if (reviewCurrentIdx > 0) { reviewCurrentIdx--; renderReviewQuestion(); }
-}
+function selectReviewAnswer(ans) { reviewAnswers[reviewCurrentIdx] = ans; renderReviewQuestion(); }
+function jumpToReviewQ(i) { reviewCurrentIdx = i; renderReviewQuestion(); }
+function reviewPrev() { if (reviewCurrentIdx > 0) { reviewCurrentIdx--; renderReviewQuestion(); } }
 
 function reviewNext() {
   const total = reviewQuestions.length;
   const allAnswered = reviewQuestions.every((_, i) => reviewAnswers[i] !== undefined);
-  if (reviewCurrentIdx === total - 1 && allAnswered) {
-    submitReview();
-    return;
-  }
-  if (reviewCurrentIdx < total - 1) {
-    reviewCurrentIdx++;
-    renderReviewQuestion();
-  } else {
-    const unanswered = reviewQuestions.map((_, i) => i).filter(i => reviewAnswers[i] === undefined);
-    showToast(`還有 ${unanswered.length} 題未作答`);
-  }
+  if (reviewCurrentIdx === total - 1 && allAnswered) { submitReview(); return; }
+  if (reviewCurrentIdx < total - 1) { reviewCurrentIdx++; renderReviewQuestion(); }
+  else showToast(`還有未作答的題目`);
 }
 
 async function submitReview() {
@@ -1493,8 +1484,6 @@ async function submitReview() {
     if (isCorrect) correct++;
     return { ...q, userAnswer: userAns, correct: isCorrect };
   });
-
-  // Save new session
   const newSessionId = 'sess_' + Date.now();
   if (db) {
     try {
@@ -1511,19 +1500,8 @@ async function submitReview() {
       });
     } catch(e) { console.error(e); }
   }
-
   showResult(results, correct, `${quizBankName}（複習）`);
 }
-
-// ─── SCREEN ENTER HOOKS ───
-// Bank manage refresh on enter
-const origGoTo = goTo;
-window.goTo = function(screenId) {
-  origGoTo(screenId);
-  if (screenId === 'screen-bank-manage') {
-    loadBanks().then(() => renderManageBankList());
-  }
-};
 </script>
 </body>
 </html>
